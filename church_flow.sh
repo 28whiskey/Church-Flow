@@ -1,9 +1,56 @@
 #!/bin/bash
 DB="churchflow"
 
-# Escape single quotes
+# Escape fro SQL string + LIKE pattern
+
 escape() {
 	printf "%s" "$1" | sed "s/'/''/g"
+}
+escape_like() {
+	printf "%s" "$1" | sed -e 's/\\/\\\\/g' -e 's/%/\\%/g' -e 's/_/\\_/g' -e 's/-/\\-/g' -e "s/'/''/g"
+}
+
+# Asks for a name & returns member ID
+get_member_ID_by_name() {
+	local search_name="$1"
+	local safe_name=$(escape_like "$search_name")
+	# 1. Find EXACT match first
+	local count=$(psql -U postgres -h localhost -d "$DB" -t -A -c \ "SELECT COUNT(*) FROM members WHERE LOWER(TRIM(member_fullname)) = LOWER(TRIM('$safe_name'));")
+
+	# 2. Find PARTIAL match with LIKE
+	if [ "$count" -eq 0 ]; then
+		count=$(psql -U postgres -h localhost -d "$DB" -t -A -c \ "SELECT COUNT(*) FROM members WHERE LOWER(member_fullname) LIKE LOWER('%$safe_name%') ESCAPE '\';")
+	fi
+
+	# 3. If NOT FOUND
+	if [ "$count" -eq 0 ]; then
+		echo "" >&2
+		return 1
+	fi
+
+	# 4. If DUPLICATES EXIST, show list & ask for ID
+	if [ "$count" -gt 1 ]; then
+		echo "Found $count members matching '$search_name':" >&2 
+		psql -U postgres -h localhost -d "$DB" -c \
+		"SELECT member_id, member_fullname, contact_info FROM members WHERE LOWER(member_fullname) LIKE LOWER('%$safe_name%') ESCAPE '\' ORDER BY member_fullname;" >&2
+		echo "" >&2
+		read -r -p "Duplicates found. Enter the correct Member ID: " chosen_id >&2
+		if [ "$chosen_id" = "0" ] || [ -z "$chosen_id" ]; then
+			echo "" >&2
+			return 1
+		fi
+		echo "$chosen_id"
+		return 0
+	fi
+
+	# 5. Exactly ONE match
+	local exact_id=$(psql -U postgres -h localhost -d "$DB" -t -A -c \ "SELECT member_id FROM members WHERE LOWER(TRIM(member_fullname)) = LOWER(TRIM('$safe_name'));")
+	if [ -n "$exact_id" ]; then
+		echo "$exact_id"
+	else
+		psql -U postgres -h localhost -d "$DB" -t -A -c \
+		"SELECT member_id FROM members WHERE LOWER(member_fullname) LIKE LOWER('%$safe_name%') ESCAPE '\';"
+	fi
 }
 # ====== MEMBERS ======
 add_member() {
@@ -24,6 +71,31 @@ add_member() {
 	fi
 }
 
+delete_member() {
+	read -r -p "Enter member name to delete: " member_name
+	member_id=$(get_member_ID_by_name "$member_name")
+	if [ -z "$member_id" ]; then
+		echo "Member not found: $member_name"
+		return
+	fi
+	# Show details of similar search
+	echo ""
+	echo "You are about to delete this member only: "
+	psql -U postgres -h localhost -d "$DB" -c \ "SELECT member_id, member_fullname, contact_info, gender, status FROM members WHERE member_id = $member_id;"
+	read -r -p "Are you sure you want to delete $member_name? (y/n): " confirm
+	if [ "$confirm" != "y" ]; then
+		echo :"Cancelled"
+		return
+	fi
+
+	# Delete by ID
+	psql -U postgres -h localhost -d "$DB" -c "DELETE FROM members WHERE member_id = $member_id;"
+	echo "Member deleted. Other members with similar names were left intact"
+	
+	psql -U postgres -h localhost -d "$DB" -c \ "SELECT setval('members_member_id_seq', COALESCE((SELECT MAX(member_id) FROM members), 0));" > /dev/null
+}
+	
+
 list_members() {
 	psql -U postgres -h localhost -d "$DB" -c "SELECT * FROM members ORDER BY date_joined DESC;"
 }
@@ -32,11 +104,13 @@ members_menu() {
 	echo "=== Manage Members ==="
 	echo "1. Add member"
 	echo "2. List members"
+	echo "3. Delete member"
 	echo "0. Back"
 	read -r -p "Choose: " choice
 	case "$choice" in
 		1) add_member ;;
 		2) list_members ;;
+		3) delete_member ;;
 		0) return ;;
 		*) echo "Invalid option: ";;
 	esac

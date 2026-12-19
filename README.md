@@ -37,6 +37,11 @@ Why ON DELETE CASCADE vs ON DELETE SET NULL matters
 How to handle duplicate entries and invalid input in Bash
 How to keep data clean before you even think about dashboards
 
+**What changed in this update**
+You can search by name
+Names with hyphens and apostrophes work
+Duplicate names are handled
+
 **What's next?**
 Add a simple report: total tithes per month
 Add search by name, not just by ID
