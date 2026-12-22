@@ -41,6 +41,8 @@ How to keep data clean before you even think about dashboards
 You can search by name
 Names with hyphens and apostrophes work
 Duplicate names are handled
+Program is case insensitive
+Bugs fixed
 
 **What's next?**
 Add a simple report: total tithes per month
